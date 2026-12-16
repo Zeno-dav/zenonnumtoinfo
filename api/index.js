@@ -64,17 +64,26 @@ export default async function handler(req, res) {
   }
 
   try {
-    // Screenshot wale endpoint ke hisaab se URL update karein (agar query param alag ho to adjust karein)
+    // Verify the exact worker hostname and query parameters in your browser/worker dashboard
     const upstreamUrl = `https://num-adhar-info.noobster11001.workers.dev/?key=@noob11001&num=${encodeURIComponent(num)}`;
 
-    const response = await fetch(upstreamUrl, {
-      method: 'GET',
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept': 'application/json,text/html,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9,hi;q=0.8'
-      }
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+    let response;
+    try {
+      response = await fetch(upstreamUrl, {
+        method: 'GET',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Accept': 'application/json,text/plain,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9,hi;q=0.8'
+        }
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -88,7 +97,6 @@ export default async function handler(req, res) {
 
     const upstreamData = await response.json();
 
-    // icmr_phone aur truecaller arrays ko combine karein
     const icmrList = Array.isArray(upstreamData?.icmr_phone) ? upstreamData.icmr_phone : [];
     const truecallerList = Array.isArray(upstreamData?.truecaller) ? upstreamData.truecaller : [];
     const rawDataArray = [...icmrList, ...truecallerList];
@@ -104,7 +112,14 @@ export default async function handler(req, res) {
     }
 
     const cleanValue = (val) => {
-      if (val === null || val === undefined || val === "" || String(val).toLowerCase() === "null" || String(val).toLowerCase() === "undefined" || val === "N/A") {
+      if (
+        val === null ||
+        val === undefined ||
+        val === "" ||
+        String(val).toLowerCase() === "null" ||
+        String(val).toLowerCase() === "undefined" ||
+        val === "N/A"
+      ) {
         return "Not Found";
       }
       const cleaned = String(val).replace(/!+/g, ', ').replace(/^[^a-zA-Z0-9\s,.-]+/g, '').trim();
@@ -146,7 +161,7 @@ export default async function handler(req, res) {
       });
     }
 
-    // Usage count update (Vercel par persistent storage ke liye DB/KV use karna behtar hai)
+    // Note: On Vercel serverless, writing to keys.json is ephemeral; use an external DB/KV for durable usage tracking
     userRecord.usage.count += 1;
     keysData[Key] = userRecord;
     try {
@@ -174,6 +189,16 @@ export default async function handler(req, res) {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     return res.status(200).send(JSON.stringify(cleanResponse, null, 2));
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
+    console.error("Fetch error:", err.message, err.cause);
+    return res.status(500).json({
+      success: false,
+      error: err.message,
+      cause: err.cause
+        ? {
+            code: err.cause.code,
+            message: err.cause.message
+          }
+        : null
+    });
   }
 }
