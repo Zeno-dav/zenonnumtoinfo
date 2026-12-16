@@ -66,7 +66,7 @@ export default async function handler(req, res) {
   try {
     // 🔴 BROWSER BYPASS HEADERS (Cloudflare ko bypass karne ke liye)
     const response = await fetch(
-      `https://num-info.noobster11001.workers.dev/?key=@noob11001&num=${encodeURIComponent(num)}`,
+      `https://num-adhar-info.noobster11001.workers.dev/lookup?key=1month&mobile=${encodeURIComponent(num)}`,
       {
         method: 'GET',
         headers: {
