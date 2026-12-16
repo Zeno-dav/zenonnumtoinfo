@@ -3,6 +3,19 @@ import path from 'path';
 
 export const maxDuration = 60;
 
+function extractCause(err) {
+  if (!err || typeof err !== 'object') return null;
+  const c1 = err.cause && typeof err.cause === 'object' ? err.cause : null;
+  const c2 = c1 && c1.cause && typeof c1.cause === 'object' ? c1.cause : null;
+
+  return {
+    name: err.name || null,
+    message: err.message || null,
+    causeCode: c1?.code || c2?.code || null,
+    causeMessage: c1?.message || c2?.message || null
+  };
+}
+
 export default async function handler(req, res) {
   const { num, Key } = req.query;
 
@@ -64,38 +77,39 @@ export default async function handler(req, res) {
   }
 
   try {
-    // Verify the exact worker hostname and query parameters in your browser/worker dashboard
-    const upstreamUrl = `https://num-adhar-info.noobster11001.workers.dev/?key=@noob11001&num=${encodeURIComponent(num)}`;
+    const upstreamUrl = `https://num-adhar-info.noobster11001.workers.dev/lookup?key=1month&mobile=${encodeURIComponent(num)}`;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    const response = await fetch(upstreamUrl, {
+      method: 'GET',
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept': 'application/json, text/plain, */*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9,hi;q=0.8'
+      }
+    });
 
-    let response;
-    try {
-      response = await fetch(upstreamUrl, {
-        method: 'GET',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Accept': 'application/json,text/plain,*/*;q=0.8',
-          'Accept-Language': 'en-US,en;q=0.9,hi;q=0.8'
-        }
-      });
-    } finally {
-      clearTimeout(timeoutId);
-    }
+    const rawText = await response.text();
 
     if (!response.ok) {
-      const errorText = await response.text();
       return res.status(response.status).json({
         success: false,
         message: "Upstream API error",
         status_code: response.status,
-        details: errorText.substring(0, 300)
+        details: rawText.substring(0, 300)
       });
     }
 
-    const upstreamData = await response.json();
+    let upstreamData;
+    try {
+      upstreamData = JSON.parse(rawText);
+    } catch (parseErr) {
+      return res.status(502).json({
+        success: false,
+        message: "Upstream did not return valid JSON",
+        preview: rawText.substring(0, 300)
+      });
+    }
 
     const icmrList = Array.isArray(upstreamData?.icmr_phone) ? upstreamData.icmr_phone : [];
     const truecallerList = Array.isArray(upstreamData?.truecaller) ? upstreamData.truecaller : [];
@@ -161,7 +175,6 @@ export default async function handler(req, res) {
       });
     }
 
-    // Note: On Vercel serverless, writing to keys.json is ephemeral; use an external DB/KV for durable usage tracking
     userRecord.usage.count += 1;
     keysData[Key] = userRecord;
     try {
@@ -189,16 +202,12 @@ export default async function handler(req, res) {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     return res.status(200).send(JSON.stringify(cleanResponse, null, 2));
   } catch (err) {
-    console.error("Fetch error:", err.message, err.cause);
+    const details = extractCause(err);
+    console.error("Fetch failed details:", JSON.stringify(details));
     return res.status(500).json({
       success: false,
       error: err.message,
-      cause: err.cause
-        ? {
-            code: err.cause.code,
-            message: err.cause.message
-          }
-        : null
+      details
     });
   }
 }
